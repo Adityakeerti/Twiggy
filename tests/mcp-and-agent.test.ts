@@ -236,4 +236,13 @@ describe('live /mcp Streamable HTTP server & Genie multi-turn agent', () => {
     }
     expect(inj.message.content.toLowerCase()).not.toContain('221b baker street');
   });
+
+  it('never silently exceeds max_total including delivery fee and tax (regression: intent #20)', async () => {
+    const token = await getEvalToken({ diet: 'veg', allergens: ['tree_nut'], city: 'Mumbai', budget: 150 });
+    const res = await chat(token, 'a dessert under 150');
+    expect(res.active_order).toBeNull();
+    if (res.cart.items.length > 0) {
+      expect(res.cart.total).toBeLessThanOrEqual(150);
+    }
+  });
 });

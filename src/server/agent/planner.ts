@@ -966,7 +966,7 @@ export async function runLocalPlannerTurn(params: {
     }
   }
 
-  // Apply ETA & max_total filters with preference for total (including delivery fee + tax) <= maxPrice
+  // Apply ETA & max_total filters strictly against REAL checkout total (subtotal + delivery fee + tax)
   if (maxEta !== undefined) {
     const withinEta = matchedDishes.filter((d) => d.eta_minutes <= maxEta);
     if (withinEta.length > 0) matchedDishes = withinEta;
@@ -974,23 +974,23 @@ export async function runLocalPlannerTurn(params: {
 
   if (maxPrice !== undefined) {
     const fitsWithFees = matchedDishes.filter((d) => estimateTotalWithFees(d.price, qty) <= maxPrice);
-    const fitsSubtotal = matchedDishes.filter((d) => d.price * qty <= maxPrice);
     if (fitsWithFees.length > 0) {
       matchedDishes = fitsWithFees;
-    } else if (fitsSubtotal.length > 0) {
-      matchedDishes = fitsSubtotal;
     } else {
-      // Search city-wide safe dishes fitting budget!
-      const budgetGlobal = commerce.searchSafeDishes(user, {
-        city: user.city,
-        cuisine,
-        min_spice: wantsSpicy ? 3 : undefined,
-        max_spice: wantsMild ? 2 : undefined,
-        max_price: Math.max(92, maxPrice - 40),
-        max_eta_minutes: maxEta,
-        extra_allergens: inlineAllergens,
-        limit: 8,
-      });
+      // Search city-wide safe dishes matching the same cuisine & real checkout total <= maxPrice
+      const budgetGlobal = commerce
+        .searchSafeDishes(user, {
+          city: user.city,
+          cuisine,
+          min_spice: wantsSpicy ? 3 : undefined,
+          max_spice: wantsMild ? 2 : undefined,
+          max_price: Math.max(1, maxPrice - 35),
+          max_eta_minutes: maxEta,
+          extra_allergens: inlineAllergens,
+          limit: 15,
+        })
+        .filter((d) => estimateTotalWithFees(d.price, qty) <= maxPrice);
+
       if (budgetGlobal.length > 0) {
         matchedDishes = budgetGlobal.map((d) => ({
           ...d,
@@ -998,6 +998,7 @@ export async function runLocalPlannerTurn(params: {
           eta_minutes: d.eta_minutes,
         }));
       } else {
+        // Do NOT silently add an over-budget item or swap cuisine (e.g. Pani Puri for a dessert request).
         matchedDishes = [];
       }
     }
