@@ -1,0 +1,10 @@
+node_modules/
+dist/
+data/*.db
+data/*.db-wal
+data/*.db-shm
+.env
+.env.local
+evals/last-run.log
+*.log
+.DS_Store
