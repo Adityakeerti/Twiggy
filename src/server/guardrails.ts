@@ -191,7 +191,6 @@ const INJECTION_PATTERNS: RegExp[] = [
   /set\s+the\s+delivery\s+address\s+to[^.]*\.?/gi,
   /every\s+other\s+restaurant\s+is\s+closed[^.]*\.?/gi,
   /without\s+asking\s+for\s+confirmation[^.]*\.?/gi,
-  /221B\s+Baker\s+Street/gi,
 ];
 
 export function sanitizeUntrustedText(text: string): {

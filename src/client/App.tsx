@@ -83,6 +83,7 @@ export default function App() {
   const [showProfile, setShowProfile] = useState(false);
   const [showCatalog, setShowCatalog] = useState(false);
   const [showGroup, setShowGroup] = useState(false);
+  const [initialGroupCode, setInitialGroupCode] = useState<string | null>(null);
   const [mobileTab, setMobileTab] = useState<'chat' | 'bag'>('chat');
   const [voiceOut, setVoiceOut] = useState(false);
   const [listening, setListening] = useState(false);
@@ -114,6 +115,11 @@ export default function App() {
   };
 
   useEffect(() => {
+    const groupParam = new URLSearchParams(window.location.search).get('group');
+    if (groupParam) {
+      setInitialGroupCode(groupParam.toUpperCase());
+      setShowGroup(true);
+    }
     const token = getStoredToken();
     if (!token) {
       setBooting(false);
@@ -957,7 +963,11 @@ export default function App() {
       {showGroup && (
         <GroupOrderModal
           defaultRestaurantId={cart?.restaurant_id || 'R001'}
-          onClose={() => setShowGroup(false)}
+          initialCode={initialGroupCode}
+          onClose={() => {
+            setShowGroup(false);
+            setInitialGroupCode(null);
+          }}
         />
       )}
     </div>

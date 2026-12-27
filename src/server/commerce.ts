@@ -656,6 +656,24 @@ export class CommerceService {
         .run(user.id, cleanId);
       return this.viewCart(user);
     }
+    const found = this.getDishById(cleanId);
+    if (!found) {
+      throw new GuardrailError('NOT_FOUND', `Dish ${cleanId} not found.`);
+    }
+    const openCheck = checkRestaurantOpen(found.restaurant);
+    if (!openCheck.ok) {
+      throw new GuardrailError('RESTAURANT_CLOSED', openCheck.reason!, {
+        restaurant_id: found.restaurant.id,
+        restaurant_name: found.restaurant.name,
+      });
+    }
+    const safety = checkDishSafetyForUser(user, found);
+    if (!safety.safe) {
+      throw new GuardrailError(
+        safety.blocked_allergens.length > 0 ? 'ALLERGEN_BLOCKED' : 'DIET_BLOCKED',
+        `Cannot update "${found.name}" (${found.id}): ${safety.reasons.join('; ')}.`,
+      );
+    }
     const qty = Math.min(50, Math.floor(quantity));
     const res = this.db
       .prepare(`UPDATE cart_items SET quantity = ? WHERE user_id = ? AND dish_id = ?`)

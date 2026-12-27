@@ -1,22 +1,32 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Link2, Plus, X } from 'lucide-react';
 import type { GroupOrder } from '../../shared/types';
 import { api } from '../api';
 
 export function GroupOrderModal({
   defaultRestaurantId,
+  initialCode,
   onClose,
 }: {
   defaultRestaurantId: string;
+  initialCode?: string | null;
   onClose: () => void;
 }) {
   const [group, setGroup] = useState<GroupOrder | null>(null);
-  const [codeInput, setCodeInput] = useState('');
+  const [codeInput, setCodeInput] = useState(initialCode ?? '');
   const [memberName, setMemberName] = useState('');
   const [dishId, setDishId] = useState('D0001');
   const [qty, setQty] = useState(1);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!initialCode) return;
+    api
+      .getGroupOrder(initialCode)
+      .then((res) => setGroup(res.group))
+      .catch((err) => setError(err instanceof Error ? err.message : 'Group order not found'));
+  }, [initialCode]);
 
   const create = async () => {
     setError('');

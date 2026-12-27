@@ -26,7 +26,10 @@ export function CatalogModal({
     try {
       const res = await api.restaurants({ city: c, query: q || undefined, limit: 40, sanitize: true });
       setRestaurants(res.restaurants);
-      if (res.restaurants.length > 0 && !selected) {
+      if (res.restaurants.length === 0) {
+        setSelected(null);
+        setMenu([]);
+      } else if (!selected || !res.restaurants.some((r) => r.id === selected.id)) {
         void openMenu(res.restaurants[0]);
       }
     } finally {
