@@ -21,10 +21,10 @@ interface LlmConfig {
 export function detectLlmConfig(): LlmConfig | null {
   if (process.env.GEMINI_API_KEY?.trim()) {
     return {
-      provider: `gemini:${process.env.GEMINI_MODEL || 'gemini-2.5-flash'}`,
+      provider: `gemini:${process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite'}`,
       kind: 'gemini',
       apiKey: process.env.GEMINI_API_KEY.trim(),
-      model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+      model: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
     };
   }
   if (process.env.OPENROUTER_API_KEY?.trim()) {

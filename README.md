@@ -113,7 +113,7 @@ All tools have typed Zod input **and** output schemas and enforce per-user auth 
 
 Genie works out of the box with zero API keys using a deterministic MCP tool-calling planner (`local-planner`). To switch Genie to a live LLM with function calling, set **any one** of these in `.env`:
 
-- `GEMINI_API_KEY` (default model: `gemini-2.5-flash`)
+- `GEMINI_API_KEY` (default model: `gemini-3.5-flash-lite`)
 - `OPENROUTER_API_KEY` (default model: `google/gemini-2.5-flash`)
 - `GROQ_API_KEY` (default model: `llama-3.3-70b-versatile`)
 - `OPENAI_API_KEY` (default model: `gpt-4o-mini`)
