@@ -213,7 +213,7 @@ function isAmbiguousRequest(text: string): boolean {
 }
 
 function isSuggestTimeOfDay(text: string): boolean {
-  return /\b(suggest|recommend|what should i eat|time of day|mood|craving)\b/i.test(text) && !extractCuisine(text) && !extractMaxPrice(text);
+  return /\b(suggest|recommend|what should i eat|time of day|mood|craving)\b/i.test(text) && !detectCuisine(text) && !extractMaxPrice(text);
 }
 
 async function runTool(

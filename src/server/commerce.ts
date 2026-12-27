@@ -313,7 +313,7 @@ export class CommerceService {
       ORDER BY r.is_open DESC, r.rating DESC, r.id ASC
     `;
 
-    const rows = this.db.prepare(sql).all(...args) as Array<RestaurantRow & { min_prep: number | null }>;
+    const rows = this.db.prepare(sql).all(...args) as unknown as Array<RestaurantRow & { min_prep: number | null }>;
     let results = rows.map((row) => this.mapRestaurant(row, user, row.min_prep ?? 18));
 
     if (params.max_eta_minutes !== undefined) {
@@ -475,7 +475,7 @@ export class CommerceService {
     if (!row) return null;
     const restRow = this.db
       .prepare(`SELECT * FROM restaurants WHERE id = ?`)
-      .get(row.restaurant_id) as RestaurantRow;
+      .get(row.restaurant_id) as unknown as RestaurantRow;
     const restaurant = this.mapRestaurant(restRow);
     const dish = this.mapDish({ ...row, restaurant_name: restaurant.name });
     return { ...dish, restaurant };
