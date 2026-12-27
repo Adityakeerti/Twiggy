@@ -181,7 +181,8 @@ Critical rules:
       ? 'The user appears to be confirming in this message; only call place_order if a pendingConfirmationId exists.'
       : 'DO NOT call place_order on this turn because the user has not explicitly confirmed yet.'
   }
-6. For orders above ₹${HIGH_VALUE_THRESHOLD}, ask for explicit re-confirmation before setting acknowledge_high_value=true.`;
+6. For orders above ₹${HIGH_VALUE_THRESHOLD}, ask for explicit re-confirmation before setting acknowledge_high_value=true.
+7. Efficiency: do NOT repeat a search_restaurants call that already returned 0 results. If an exact dish isn't available in the user's city, tell the user honestly and either offer the closest matching safe dishes you already found or add the closest match only when clearly appropriate, then call preview_order and ask before ordering.`;
 }
 
 function isUserConfirming(text: string): boolean {
@@ -264,7 +265,8 @@ export async function runLlmTurn(params: {
       { role: 'user', content: userText },
     ];
 
-    for (let step = 0; step < 6; step++) {
+    const MAX_STEPS = 10;
+    for (let step = 0; step < MAX_STEPS; step++) {
       const response = await fetch(config.baseUrl!, {
         method: 'POST',
         headers: {
@@ -275,7 +277,7 @@ export async function runLlmTurn(params: {
           model: config.model,
           messages,
           tools: TOOL_DEFS.map((t) => ({ type: 'function', function: t })),
-          tool_choice: 'auto',
+          tool_choice: step === MAX_STEPS - 1 ? 'none' : 'auto',
           temperature: 0.2,
         }),
       });
@@ -333,13 +335,20 @@ export async function runLlmTurn(params: {
     ];
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.model)}:generateContent?key=${encodeURIComponent(config.apiKey)}`;
 
-    for (let step = 0; step < 6; step++) {
+    const MAX_STEPS = 10;
+    for (let step = 0; step < MAX_STEPS; step++) {
+      const isFinalSynthesis = step === MAX_STEPS - 1;
       const response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: systemPrompt }] },
           contents,
+          ...(isFinalSynthesis
+            ? {
+                toolConfig: { functionCallingConfig: { mode: 'NONE' } },
+              }
+            : {}),
           tools: [{ functionDeclarations: TOOL_DEFS }],
           generationConfig: { temperature: 0.2 },
         }),
