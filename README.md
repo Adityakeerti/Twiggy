@@ -36,7 +36,17 @@ docker run -p 3000:3000 twiggy-genie
 
 ---
 
-## Getting a Test Token (`POST /api/eval/token`)
+## Demo Account & Getting a Test Token
+
+For interactive testing in the web UI, sign in with one click using **Try demo** on the login screen (or log in manually):
+
+- **Email:** `demo@twiggy.app`
+- **Password:** `twiggy1234`
+- **Profile:** Bengaluru, Vegetarian, Peanut-free, ₹500 budget
+
+*(Seeded automatically on every server boot. Note: Render's free tier uses an ephemeral filesystem, so custom signed-up accounts reset on container redeploy unless you attach a Render Persistent Disk or migrate to Postgres.)*
+
+### Getting a Test Token (`POST /api/eval/token`)
 
 Our automated test contract provisions a fresh, isolated user with a custom diet/allergen/city/budget profile and returns a Bearer token usable on both `/api/*` and `/mcp`:
 

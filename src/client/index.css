@@ -1,23 +1,64 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
-  --font-display: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+  --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
+  --font-display: 'Bricolage Grotesque', 'DM Sans', system-ui, sans-serif;
+  --color-canvas: #F4F5F7;
+  --color-surface: #FFFFFF;
+  --color-ink: #141519;
+  --color-muted: #646772;
+  --color-hairline: #E5E7EB;
+  --color-chili: #D9381E;
+  --color-chili-hover: #BF2E17;
+  --color-basil: #15803D;
 }
 
-:root {
-  color-scheme: light;
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid color-mix(in srgb, #D9381E 45%, transparent);
+    outline-offset: 1px;
+  }
 }
 
-body {
-  font-family: var(--font-sans);
+.tabular {
+  font-variant-numeric: tabular-nums;
 }
 
-h1, h2, h3, .font-display {
-  font-family: var(--font-display);
+.receipt-divider {
+  border-top: 1px dashed #D4D6DC;
 }
 
-/* Subtle custom scrollbars */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -26,9 +67,9 @@ h1, h2, h3, .font-display {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(120, 113, 108, 0.25);
+  background: rgba(20, 21, 25, 0.14);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(120, 113, 108, 0.45);
+  background: rgba(20, 21, 25, 0.28);
 }

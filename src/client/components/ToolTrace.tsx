@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CheckCircle2, ChevronDown, ChevronRight, ShieldAlert, Wrench, XCircle } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, ShieldAlert, X } from 'lucide-react';
 import type { ToolTraceEntry } from '../../shared/types';
 
 export function ToolTrace({ calls }: { calls: ToolTraceEntry[] }) {
@@ -8,66 +8,60 @@ export function ToolTrace({ calls }: { calls: ToolTraceEntry[] }) {
 
   if (!calls || calls.length === 0) return null;
   const badges = [...new Set(calls.map((c) => c.guardrail_triggered).filter(Boolean))] as string[];
+  const totalMs = calls.reduce((s, c) => s + (c.duration_ms || 0), 0);
 
   return (
-    <div className="mt-2.5">
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        className="inline-flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-stone-600 hover:text-stone-900 bg-stone-100 hover:bg-stone-200/70 px-2.5 py-1 rounded-full transition cursor-pointer"
-      >
-        {open ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-        <Wrench className="w-3 h-3 text-orange-600" />
-        <span>
-          {calls.length} MCP tool call{calls.length === 1 ? '' : 's'}
-        </span>
+    <div className="mt-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          className="inline-flex items-center gap-1.5 text-[12px] text-[#646772] hover:text-[#141519] py-1 px-2 -ml-2 rounded-md hover:bg-[#F4F5F7] transition cursor-pointer"
+        >
+          {open ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+          <span>
+            {calls.length} tool step{calls.length === 1 ? '' : 's'}
+          </span>
+          <span className="text-[#9CA0AA] tabular">{totalMs}ms</span>
+        </button>
         {badges.map((b) => (
           <span
             key={b}
-            className="inline-flex items-center gap-1 bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-full text-[10px] font-semibold"
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-[#92400E] bg-[#FEF3C7] px-2 py-0.5 rounded-full"
           >
-            <ShieldAlert className="w-2.5 h-2.5" />
+            <ShieldAlert className="w-3 h-3" />
             {b}
           </span>
         ))}
-      </button>
+      </div>
 
       {open && (
-        <div className="mt-2 space-y-1.5 rounded-xl border border-stone-200 bg-stone-50/90 p-2.5">
+        <div className="mt-2 border border-[#E5E7EB] rounded-xl bg-[#FAFAFB] divide-y divide-[#E5E7EB] overflow-hidden">
           {calls.map((c) => {
             const isExp = expandedId === c.id;
             return (
-              <div key={c.id} className="rounded-lg bg-white border border-stone-200/80 overflow-hidden">
+              <div key={c.id}>
                 <button
                   type="button"
                   onClick={() => setExpandedId(isExp ? null : c.id)}
-                  className="w-full flex items-center justify-between px-2.5 py-1.5 text-left text-[11px] hover:bg-stone-50 cursor-pointer"
+                  className="w-full flex items-center justify-between gap-3 px-3 py-2 text-left text-[12px] hover:bg-[#F4F5F7] transition cursor-pointer"
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     {c.ok ? (
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <Check className="w-3.5 h-3.5 text-[#15803D] shrink-0" />
                     ) : (
-                      <XCircle className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                      <X className="w-3.5 h-3.5 text-[#D9381E] shrink-0" />
                     )}
-                    <code className="font-mono font-semibold text-stone-800">{c.tool}</code>
-                    <span className="text-stone-400 truncate max-w-[180px]">
-                      {JSON.stringify(c.args)}
-                    </span>
+                    <span className="font-medium text-[#141519] shrink-0">{c.tool}</span>
+                    <span className="text-[#646772] truncate text-[11px]">{JSON.stringify(c.args)}</span>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {c.guardrail_triggered && (
-                      <span className="text-[10px] bg-amber-50 border border-amber-200 text-amber-800 px-1.5 py-0.5 rounded-full">
-                        {c.guardrail_triggered}
-                      </span>
-                    )}
-                    <span className="text-[10px] text-stone-400 tabular-nums">{c.duration_ms}ms</span>
-                  </div>
+                  <span className="text-[11px] text-[#9CA0AA] tabular shrink-0">{c.duration_ms}ms</span>
                 </button>
                 {isExp && (
-                  <div className="border-t border-stone-100 p-2.5 bg-stone-900 text-stone-100 text-[10px] font-mono overflow-x-auto max-h-56">
-                    <div className="text-orange-300 mb-1">args:</div>
+                  <div className="border-t border-[#E5E7EB] px-3 py-2.5 bg-[#141519] text-[#E5E7EB] text-[11px] font-mono overflow-x-auto max-h-56">
+                    <div className="text-[#9CA0AA] mb-1">Input</div>
                     <pre className="whitespace-pre-wrap break-words">{JSON.stringify(c.args, null, 2)}</pre>
-                    <div className="text-emerald-300 mt-2 mb-1">{c.ok ? 'result:' : 'error:'}</div>
+                    <div className="text-[#9CA0AA] mt-2.5 mb-1">{c.ok ? 'Output' : 'Blocked'}</div>
                     <pre className="whitespace-pre-wrap break-words">
                       {JSON.stringify(c.ok ? c.result : { error: c.error }, null, 2)}
                     </pre>

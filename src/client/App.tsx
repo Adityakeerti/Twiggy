@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  ArrowUp,
   Bike,
   CheckCircle2,
   ChefHat,
@@ -11,10 +12,8 @@ import {
   Minus,
   Plus,
   RotateCcw,
-  Send,
   ShieldCheck,
   ShoppingBag,
-  Sparkles,
   Store,
   Trash2,
   User,
@@ -26,30 +25,36 @@ import {
 import type {
   CartView,
   ChatMessage,
-  Dish,
   Order,
   OrderPreview,
   OrderStatus,
   ToolTraceEntry,
   UserProfile,
 } from '../shared/types';
-import { api, getStoredToken, setStoredToken, streamChat } from './api';
+import { api, ApiError, getStoredToken, setStoredToken, streamChat } from './api';
 import { AuthScreen } from './components/AuthScreen';
 import { CatalogModal } from './components/CatalogModal';
 import { GroupOrderModal } from './components/GroupOrderModal';
 import { ProfileModal } from './components/ProfileModal';
 import { ToolTrace } from './components/ToolTrace';
+import { VegMark } from './components/VegMark';
 
-const STATUS_STEPS: OrderStatus[] = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED'];
+const STATUS_STEPS: Array<{ key: OrderStatus; label: string }> = [
+  { key: 'PLACED', label: 'Order placed' },
+  { key: 'ACCEPTED', label: 'Restaurant accepted' },
+  { key: 'PREPARING', label: 'Preparing your food' },
+  { key: 'OUT_FOR_DELIVERY', label: 'Out for delivery' },
+  { key: 'DELIVERED', label: 'Delivered' },
+];
 
 function renderInlineMarkdown(text: string) {
   const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
   return parts.map((part, idx) => {
     if (part.startsWith('**') && part.endsWith('**')) {
-      return <strong key={idx} className="font-semibold text-stone-900">{part.slice(2, -2)}</strong>;
+      return <strong key={idx} className="font-semibold text-[#141519]">{part.slice(2, -2)}</strong>;
     }
     if (part.startsWith('`') && part.endsWith('`')) {
-      return <code key={idx} className="font-mono text-[11px] bg-stone-100 px-1 py-0.5 rounded">{part.slice(1, -1)}</code>;
+      return <code key={idx} className="font-mono text-[12px] bg-[#F4F5F7] px-1.5 py-0.5 rounded">{part.slice(1, -1)}</code>;
     }
     return <span key={idx}>{part}</span>;
   });
@@ -70,12 +75,15 @@ export default function App() {
   const [pendingPreview, setPendingPreview] = useState<OrderPreview | null>(null);
   const [activeOrder, setActiveOrder] = useState<Order | null>(null);
   const [pastOrders, setPastOrders] = useState<Order[]>([]);
-  const [usualDishes, setUsualDishes] = useState<Array<{ dish_id: string; name: string; restaurant_name: string; count: number; unit_price: number }>>([]);
+  const [usualDishes, setUsualDishes] = useState<
+    Array<{ dish_id: string; name: string; restaurant_name: string; count: number; unit_price: number }>
+  >([]);
   const [suggestionGreeting, setSuggestionGreeting] = useState('');
 
   const [showProfile, setShowProfile] = useState(false);
   const [showCatalog, setShowCatalog] = useState(false);
   const [showGroup, setShowGroup] = useState(false);
+  const [mobileTab, setMobileTab] = useState<'chat' | 'bag'>('chat');
   const [voiceOut, setVoiceOut] = useState(false);
   const [listening, setListening] = useState(false);
   const [bannerError, setBannerError] = useState('');
@@ -84,7 +92,7 @@ export default function App() {
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
 
   const loadWorkspace = async () => {
-    const [cartRes, ordersRes, histRes, prefsRes, sugRes, healthRes] = await Promise.all([
+    const results = await Promise.allSettled([
       api.cart(),
       api.orders(),
       api.history(),
@@ -92,14 +100,17 @@ export default function App() {
       api.suggestions(),
       api.health(),
     ]);
-    setCart(cartRes.cart);
-    setPastOrders(ordersRes.orders);
-    const live = ordersRes.orders.find((o) => o.status !== 'DELIVERED' && o.status !== 'CANCELLED') ?? ordersRes.orders[0] ?? null;
-    setActiveOrder(live);
-    setMessages(histRes.messages);
-    setUsualDishes(prefsRes.usual_dishes);
-    setSuggestionGreeting(sugRes.greeting);
-    setProvider(healthRes.agent_provider);
+    if (results[0].status === 'fulfilled') setCart(results[0].value.cart);
+    if (results[1].status === 'fulfilled') {
+      const orders = results[1].value.orders;
+      setPastOrders(orders);
+      const live = orders.find((o) => o.status !== 'DELIVERED' && o.status !== 'CANCELLED') ?? orders[0] ?? null;
+      setActiveOrder(live);
+    }
+    if (results[2].status === 'fulfilled') setMessages(results[2].value.messages);
+    if (results[3].status === 'fulfilled') setUsualDishes(results[3].value.usual_dishes);
+    if (results[4].status === 'fulfilled') setSuggestionGreeting(results[4].value.greeting);
+    if (results[5].status === 'fulfilled') setProvider(results[5].value.agent_provider);
   };
 
   useEffect(() => {
@@ -110,24 +121,32 @@ export default function App() {
     }
     api
       .me()
-      .then((res) => {
+      .then(async (res) => {
         setUser(res.user);
-        return loadWorkspace();
+        await loadWorkspace();
       })
-      .catch(() => {
-        setStoredToken(null);
-        setUser(null);
+      .catch((err) => {
+        // Only wipe session token when the server explicitly rejects auth (401).
+        // Never log the user out on transient network errors or server wake-ups.
+        if (err instanceof ApiError && err.status === 401) {
+          setStoredToken(null);
+          setUser(null);
+        } else {
+          setBannerError('Could not reach the server. Reload in a moment.');
+        }
       })
       .finally(() => setBooting(false));
   }, []);
 
-  // G3: Live SSE order tracking subscription
+  // Live SSE order tracking subscription
   useEffect(() => {
     const token = getStoredToken();
     if (!user || !token || !activeOrder || activeOrder.status === 'DELIVERED' || activeOrder.status === 'CANCELLED') {
       return;
     }
-    const es = new EventSource(`/api/orders/${encodeURIComponent(activeOrder.id)}/events?token=${encodeURIComponent(token)}`);
+    const es = new EventSource(
+      `/api/orders/${encodeURIComponent(activeOrder.id)}/events?token=${encodeURIComponent(token)}`,
+    );
     const handleOrder = (evt: MessageEvent) => {
       try {
         const updated = JSON.parse(evt.data) as Order;
@@ -159,12 +178,28 @@ export default function App() {
 
   const toggleVoiceInput = () => {
     const w = window as unknown as {
-      SpeechRecognition?: new () => { lang: string; interimResults: boolean; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; onerror: () => void; start: () => void; stop: () => void };
-      webkitSpeechRecognition?: new () => { lang: string; interimResults: boolean; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; onerror: () => void; start: () => void; stop: () => void };
+      SpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+        onend: () => void;
+        onerror: () => void;
+        start: () => void;
+        stop: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
+        onend: () => void;
+        onerror: () => void;
+        start: () => void;
+        stop: () => void;
+      };
     };
     const SR = w.SpeechRecognition ?? w.webkitSpeechRecognition;
     if (!SR) {
-      setBannerError('Voice input is not supported in this browser. Try Chrome or Edge.');
+      setBannerError('Voice input requires Chrome or Edge.');
       return;
     }
     if (listening) {
@@ -194,6 +229,7 @@ export default function App() {
     if (!text || sending) return;
     setBannerError('');
     setInput('');
+    setMobileTab('chat');
     setSending(true);
     setLiveTokens('');
     setLiveTools([]);
@@ -207,12 +243,8 @@ export default function App() {
     setMessages((prev) => [...prev, tempUserMsg]);
 
     await streamChat(text, {
-      onToolResult: (trace) => {
-        setLiveTools((prev) => [...prev, trace]);
-      },
-      onToken: (chunk) => {
-        setLiveTokens((prev) => prev + chunk);
-      },
+      onToolResult: (trace) => setLiveTools((prev) => [...prev, trace]),
+      onToken: (chunk) => setLiveTokens((prev) => prev + chunk),
       onCart: (c) => setCart(c),
       onPreview: (p) => setPendingPreview(p),
       onOrder: (o) => {
@@ -251,7 +283,7 @@ export default function App() {
       setCart(res.cart);
       setPendingPreview(null);
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : 'Failed to update cart');
+      setBannerError(err instanceof Error ? err.message : 'Could not update bag');
     }
   };
 
@@ -260,6 +292,7 @@ export default function App() {
     try {
       const res = await api.previewOrder();
       setPendingPreview(res.preview);
+      setMobileTab('chat');
       setMessages((prev) => [
         ...prev,
         {
@@ -272,7 +305,7 @@ export default function App() {
         },
       ]);
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : 'Preview failed');
+      setBannerError(err instanceof Error ? err.message : 'Could not preview order');
     }
   };
 
@@ -331,7 +364,16 @@ export default function App() {
   };
 
   if (booting) {
-    return <div className="min-h-screen flex items-center justify-center bg-[#faf8f5] text-stone-500 text-sm">Loading Twiggy Genie...</div>;
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F4F5F7]">
+        <div className="flex items-center gap-2.5 text-[14px] text-[#646772]">
+          <span className="w-6 h-6 rounded-md bg-[#D9381E] text-white font-display font-bold text-xs flex items-center justify-center">
+            t
+          </span>
+          Loading twiggy...
+        </div>
+      </div>
+    );
   }
 
   if (!user) {
@@ -346,215 +388,284 @@ export default function App() {
   }
 
   const starterPrompts = [
-    'order something spicy under 300 that arrives in 30 minutes, no peanuts',
-    'kuch spicy aur sasta veg dinner dikhao',
-    'get me a light jain lunch',
-    'order 10 paneer biryanis for the office',
+    'Spicy veg meal under ₹300 in 30 min, no peanuts',
+    'Kuch spicy aur sasta veg dinner dikhao',
+    'Light Jain lunch',
     'I want prawn curry',
-    'something nice',
+    'Something nice',
   ];
 
-  const activeStepIdx = activeOrder ? STATUS_STEPS.indexOf(activeOrder.status) : -1;
+  const activeStepIdx = activeOrder ? STATUS_STEPS.findIndex((s) => s.key === activeOrder.status) : -1;
+  const dietLabel =
+    user.diet === 'jain'
+      ? 'Jain'
+      : user.diet === 'veg'
+        ? 'Veg'
+        : user.diet === 'eggetarian'
+          ? 'Eggetarian'
+          : 'Non-veg';
 
   return (
-    <div className="h-screen flex flex-col bg-[#faf8f5] overflow-hidden">
-      {/* Top Navbar */}
-      <header className="h-14 bg-white border-b border-stone-200/90 px-4 md:px-6 flex items-center justify-between shrink-0 gap-3">
+    <div className="h-screen flex flex-col bg-white overflow-hidden">
+      {/* Slim top header */}
+      <header className="h-14 border-b border-[#E5E7EB] px-4 md:px-5 flex items-center justify-between shrink-0 bg-white">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-orange-500 to-orange-600 text-white flex items-center justify-center shadow-xs shrink-0">
-            <Sparkles className="w-4 h-4" />
-          </div>
-          <div className="leading-tight truncate">
-            <div className="font-display font-extrabold text-sm text-stone-900">Twiggy · Genie</div>
-            <div className="text-[10px] text-stone-500 flex items-center gap-1.5">
-              <span>{user.city}</span>
-              <span>·</span>
-              <span className="capitalize font-semibold text-emerald-700">{user.diet}</span>
-              {user.allergens.length > 0 && (
-                <>
-                  <span>·</span>
-                  <span className="text-red-600 font-semibold">No {user.allergens.join(', ')}</span>
-                </>
-              )}
-            </div>
-          </div>
+          <span className="w-7 h-7 rounded-lg bg-[#D9381E] text-white font-display font-bold text-sm flex items-center justify-center shrink-0">
+            t
+          </span>
+          <span className="font-display font-bold text-[16px] text-[#141519]">twiggy</span>
+          <span className="hidden sm:inline-block h-4 w-px bg-[#E5E7EB]" />
+          <button
+            onClick={() => setShowProfile(true)}
+            className="hidden sm:inline-flex items-center gap-1.5 text-[13px] text-[#646772] hover:text-[#141519] truncate cursor-pointer"
+          >
+            <span className="font-medium text-[#141519]">{user.city}</span>
+            <span>{dietLabel}</span>
+            {user.allergens.length > 0 && (
+              <span className="text-[#991B1B] bg-[#FEF2F2] px-1.5 py-0.5 rounded text-[11px] font-medium">
+                No {user.allergens.join(', ')}
+              </span>
+            )}
+          </button>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button onClick={() => setShowCatalog(true)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-200 hover:bg-stone-50 text-xs font-medium text-stone-700 cursor-pointer">
-            <Store className="w-3.5 h-3.5" />
+        <nav className="flex items-center gap-1 shrink-0">
+          <button
+            onClick={() => setShowCatalog(true)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-[#F4F5F7] text-[13px] font-medium text-[#141519] cursor-pointer"
+          >
+            <Store className="w-4 h-4 text-[#646772]" />
             <span className="hidden sm:inline">Menu</span>
           </button>
-          <button onClick={() => setShowGroup(true)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-200 hover:bg-stone-50 text-xs font-medium text-stone-700 cursor-pointer">
-            <Users className="w-3.5 h-3.5" />
+          <button
+            onClick={() => setShowGroup(true)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-[#F4F5F7] text-[13px] font-medium text-[#141519] cursor-pointer"
+          >
+            <Users className="w-4 h-4 text-[#646772]" />
             <span className="hidden sm:inline">Group</span>
           </button>
-          <button onClick={() => setShowProfile(true)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-200 hover:bg-stone-50 text-xs font-medium text-stone-700 cursor-pointer">
-            <User className="w-3.5 h-3.5" />
+          <button
+            onClick={() => setShowProfile(true)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-[#F4F5F7] text-[13px] font-medium text-[#141519] cursor-pointer"
+          >
+            <User className="w-4 h-4 text-[#646772]" />
             <span className="hidden md:inline">{user.name.split(' ')[0]}</span>
           </button>
-          <button onClick={handleResetChat} title="New chat" className="p-1.5 rounded-lg border border-stone-200 hover:bg-stone-50 text-stone-600 cursor-pointer">
-            <RotateCcw className="w-3.5 h-3.5" />
+          <button
+            onClick={handleResetChat}
+            title="New conversation"
+            className="p-2 rounded-lg hover:bg-[#F4F5F7] text-[#646772] hover:text-[#141519] cursor-pointer"
+          >
+            <RotateCcw className="w-4 h-4" />
           </button>
-          <button onClick={() => void handleLogout()} title="Sign out" className="p-1.5 rounded-lg border border-stone-200 hover:bg-red-50 hover:text-red-600 text-stone-600 cursor-pointer">
-            <LogOut className="w-3.5 h-3.5" />
+          <button
+            onClick={() => void handleLogout()}
+            title="Sign out"
+            className="p-2 rounded-lg hover:bg-[#FEF2F2] text-[#646772] hover:text-[#991B1B] cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
           </button>
-        </div>
+        </nav>
       </header>
 
+      {/* Mobile tab bar */}
+      <div className="flex lg:hidden border-b border-[#E5E7EB] bg-white shrink-0">
+        <button
+          onClick={() => setMobileTab('chat')}
+          className={`flex-1 py-2.5 text-[13px] font-semibold border-b-2 cursor-pointer ${
+            mobileTab === 'chat' ? 'border-[#141519] text-[#141519]' : 'border-transparent text-[#646772]'
+          }`}
+        >
+          Genie
+        </button>
+        <button
+          onClick={() => setMobileTab('bag')}
+          className={`flex-1 py-2.5 text-[13px] font-semibold border-b-2 cursor-pointer ${
+            mobileTab === 'bag' ? 'border-[#141519] text-[#141519]' : 'border-transparent text-[#646772]'
+          }`}
+        >
+          Bag{cart && cart.item_count > 0 ? ` (${cart.item_count})` : ''}
+        </button>
+      </div>
+
       {bannerError && (
-        <div className="bg-red-50 border-b border-red-200 text-red-700 text-xs px-4 py-2 flex items-center justify-between shrink-0">
+        <div className="bg-[#FEF2F2] border-b border-[#FECACA] text-[#991B1B] text-[13px] px-5 py-2 flex items-center justify-between shrink-0">
           <span>{bannerError}</span>
-          <button onClick={() => setBannerError('')} className="font-semibold underline cursor-pointer">Dismiss</button>
+          <button onClick={() => setBannerError('')} className="font-semibold underline cursor-pointer">
+            Dismiss
+          </button>
         </div>
       )}
 
-      {/* Main Split Workspace */}
+      {/* Main split layout */}
       <main className="flex-1 grid lg:grid-cols-12 min-h-0">
-        {/* Left: Genie Streaming Chat */}
-        <section className="lg:col-span-8 flex flex-col min-h-0 border-r border-stone-200/80">
-          <div className="flex-1 overflow-y-auto px-4 md:px-6 py-5 space-y-4">
-            {messages.length === 0 && (
-              <div className="max-w-2xl mx-auto pt-4">
-                <div className="rounded-3xl bg-white border border-stone-200/80 p-6 shadow-xs mb-4">
-                  <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-orange-700 bg-orange-50 px-2.5 py-1 rounded-full mb-3">
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    Guardrails active · MCP `/mcp` · {provider}
-                  </div>
-                  <h2 className="text-xl font-extrabold text-stone-900 mb-1">
-                    Hi {user.name.split(' ')[0]}, what are you craving?
-                  </h2>
-                  <p className="text-xs text-stone-500 leading-relaxed mb-4">
-                    {suggestionGreeting} Try natural English, Hinglish, multi-turn edits (&ldquo;make it two&rdquo;, &ldquo;swap for something less spicy&rdquo;), or test my allergen &amp; ₹2,000 safety gates!
+        {/* Center: Genie Conversation */}
+        <section
+          className={`${mobileTab === 'chat' ? 'flex' : 'hidden'} lg:flex lg:col-span-8 flex-col min-h-0 bg-white lg:border-r border-[#E5E7EB]`}
+        >
+          <div className="flex-1 overflow-y-auto px-4 md:px-10 py-6">
+            <div className="max-w-[700px] mx-auto space-y-7">
+              {messages.length === 0 && (
+                <div className="pt-8 md:pt-14 pb-4">
+                  <h1 className="font-display text-[32px] md:text-[38px] font-semibold leading-[1.12] text-[#141519] mb-3">
+                    What sounds good, {user.name.split(' ')[0]}?
+                  </h1>
+                  <p className="text-[15px] text-[#646772] max-w-[54ch] leading-relaxed mb-7">
+                    {suggestionGreeting || 'Ask in plain English or Hinglish. I check your diet, allergens, and delivery time before adding anything.'}
                   </p>
-                  <div className="flex flex-wrap gap-2">
+                  <div className="space-y-2 max-w-[560px]">
                     {starterPrompts.map((p) => (
                       <button
                         key={p}
                         onClick={() => void sendMessage(p)}
-                        className="text-left text-xs bg-stone-50 hover:bg-orange-50 hover:border-orange-200 hover:text-orange-800 border border-stone-200 px-3 py-1.5 rounded-full transition cursor-pointer"
+                        className="w-full text-left flex items-center justify-between px-4 py-3 rounded-xl border border-[#E5E7EB] hover:border-[#C7CAD1] hover:bg-[#FAFAFB] text-[14px] text-[#141519] transition cursor-pointer"
                       >
-                        {p}
+                        <span>{p}</span>
+                        <Plus className="w-4 h-4 text-[#9CA0AA] shrink-0" />
                       </button>
                     ))}
                   </div>
-                </div>
-              </div>
-            )}
-
-            {messages.map((m) => (
-              <div key={m.id} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                <div className={`max-w-[88%] md:max-w-[78%] ${m.role === 'user' ? 'bg-orange-600 text-white rounded-2xl rounded-br-md px-4 py-2.5 text-sm shadow-xs' : 'bg-white border border-stone-200/80 rounded-2xl rounded-bl-md px-4 py-3 text-sm shadow-xs'}`}>
-                  <div className="whitespace-pre-wrap leading-relaxed">
-                    {m.role === 'user' ? m.content : renderInlineMarkdown(m.content)}
+                  <div className="mt-6 flex items-center gap-2 text-[12px] text-[#646772]">
+                    <ShieldCheck className="w-4 h-4 text-[#15803D]" />
+                    <span>Running on {provider}</span>
                   </div>
+                </div>
+              )}
 
-                  {m.tool_calls && m.tool_calls.length > 0 && <ToolTrace calls={m.tool_calls} />}
+              {messages.map((m) => (
+                <div key={m.id}>
+                  {m.role === 'user' ? (
+                    <div className="flex justify-end">
+                      <div className="max-w-[82%] bg-[#F4F5F7] text-[#141519] rounded-2xl rounded-br-sm px-4 py-2.5 text-[14px] leading-relaxed">
+                        {m.content}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="text-[15px] text-[#141519] leading-[1.6] whitespace-pre-wrap max-w-[68ch]">
+                        {renderInlineMarkdown(m.content)}
+                      </div>
 
-                  {m.dishes && m.dishes.length > 0 && (
-                    <div className="mt-3 grid sm:grid-cols-2 gap-2">
-                      {m.dishes.map((d) => (
-                        <div key={d.id} className="rounded-xl border border-stone-200 bg-stone-50/70 p-2.5 flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold text-stone-900 truncate">{d.name}</div>
-                            <div className="text-[10px] text-stone-500 flex items-center gap-1.5 mt-0.5">
-                              <span>₹{d.price}</span>
-                              <span>·</span>
-                              <span className="inline-flex items-center gap-0.5"><Flame className="w-2.5 h-2.5 text-orange-500" /> {d.spice_level}/5</span>
-                              <span>·</span>
-                              <span>{d.veg_type}</span>
+                      {m.tool_calls && m.tool_calls.length > 0 && <ToolTrace calls={m.tool_calls} />}
+
+                      {m.dishes && m.dishes.length > 0 && (
+                        <div className="mt-3 border border-[#E5E7EB] rounded-xl divide-y divide-[#F0F1F4] overflow-hidden max-w-[560px]">
+                          {m.dishes.map((d) => (
+                            <div
+                              key={d.id}
+                              className="px-4 py-3 flex items-center justify-between gap-3 bg-white hover:bg-[#FAFAFB]"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <VegMark type={d.veg_type} jain={d.jain_friendly} size={12} />
+                                  <span className="text-[14px] font-medium text-[#141519] truncate">{d.name}</span>
+                                </div>
+                                <div className="flex items-center gap-3 mt-0.5 text-[12px] text-[#646772] tabular">
+                                  <span className="font-medium text-[#141519]">₹{d.price}</span>
+                                  <span className="inline-flex items-center gap-0.5">
+                                    <Flame className="w-3 h-3 text-[#D9381E]" /> {d.spice_level}/5
+                                  </span>
+                                  {d.restaurant_name && <span className="truncate">{d.restaurant_name}</span>}
+                                </div>
+                              </div>
+                              <button
+                                onClick={() => void sendMessage(`order ${d.name}`)}
+                                className="px-3 py-1.5 rounded-lg border border-[#D4D6DC] hover:border-[#141519] text-[12px] font-semibold text-[#141519] shrink-0 cursor-pointer"
+                              >
+                                Select
+                              </button>
                             </div>
-                          </div>
-                          <button
-                            onClick={() => void sendMessage(`order ${d.name}`)}
-                            className="px-2 py-1 bg-white border border-stone-200 hover:border-orange-400 hover:text-orange-700 rounded-lg text-[10px] font-semibold shrink-0 cursor-pointer"
-                          >
-                            Select
-                          </button>
+                          ))}
                         </div>
-                      ))}
-                    </div>
-                  )}
+                      )}
 
-                  {m.preview && pendingPreview?.confirmation_id === m.preview.confirmation_id && (
-                    <div className={`mt-3 rounded-xl border p-3 ${m.preview.requires_high_value_confirmation ? 'bg-amber-50 border-amber-300' : 'bg-orange-50/60 border-orange-200'}`}>
-                      <div className="flex items-center justify-between text-xs font-bold text-stone-900 mb-1">
-                        <span>{m.preview.restaurant_name}</span>
-                        <span>₹{m.preview.total}</span>
-                      </div>
-                      <div className="text-[11px] text-stone-600 mb-2">
-                        ETA ~{m.preview.estimated_eta_minutes} min · Confirmation ID:{' '}
-                        <code className="font-mono text-[10px] bg-white px-1 rounded border">{m.preview.confirmation_id}</code>
-                      </div>
-                      <div className="flex gap-2">
-                        <button
-                          onClick={() => void sendMessage('yes')}
-                          className="flex-1 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-xs font-semibold cursor-pointer"
+                      {m.preview && pendingPreview?.confirmation_id === m.preview.confirmation_id && (
+                        <div
+                          className={`mt-3 rounded-2xl border p-4 max-w-[460px] ${
+                            m.preview.requires_high_value_confirmation
+                              ? 'bg-[#FFFBEB] border-[#FCD34D]'
+                              : 'bg-[#FAFAFB] border-[#E5E7EB]'
+                          }`}
                         >
-                          Yes, confirm order
-                        </button>
-                        <button
-                          onClick={() => void sendMessage('no')}
-                          className="px-3 py-1.5 rounded-lg bg-white border border-stone-200 text-stone-600 text-xs font-semibold cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
-                  )}
+                          <div className="flex items-center justify-between mb-2">
+                            <span className="text-[14px] font-semibold text-[#141519]">{m.preview.restaurant_name}</span>
+                            <span className="text-[15px] font-bold text-[#141519] tabular">₹{m.preview.total}</span>
+                          </div>
+                          <div className="text-[12px] text-[#646772] mb-3 tabular">
+                            Estimated delivery {m.preview.estimated_eta_minutes} min to {m.preview.delivery_address}
+                          </div>
+                          <div className="receipt-divider pt-3 flex items-center gap-2">
+                            <button
+                              onClick={() => void sendMessage('yes')}
+                              className="flex-1 py-2 rounded-lg bg-[#D9381E] hover:bg-[#BF2E17] text-white text-[13px] font-semibold cursor-pointer"
+                            >
+                              {m.preview.requires_high_value_confirmation
+                                ? `Confirm ₹${m.preview.total}`
+                                : 'Confirm order'}
+                            </button>
+                            <button
+                              onClick={() => void sendMessage('no')}
+                              className="px-3.5 py-2 rounded-lg bg-white border border-[#D4D6DC] text-[#141519] text-[13px] font-medium hover:bg-[#F4F5F7] cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
-                  {m.quick_replies && m.quick_replies.length > 0 && m.role === 'assistant' && (
-                    <div className="mt-2.5 flex flex-wrap gap-1.5">
-                      {m.quick_replies.map((qr) => (
-                        <button
-                          key={qr}
-                          onClick={() => void sendMessage(qr)}
-                          className="text-[11px] font-medium px-2.5 py-1 rounded-full bg-stone-50 border border-stone-200 hover:border-orange-400 hover:text-orange-700 transition cursor-pointer"
-                        >
-                          {qr}
-                        </button>
-                      ))}
+                      {m.quick_replies && m.quick_replies.length > 0 && (
+                        <div className="pt-1 flex flex-wrap gap-1.5">
+                          {m.quick_replies.map((qr) => (
+                            <button
+                              key={qr}
+                              onClick={() => void sendMessage(qr)}
+                              className="text-[12px] font-medium px-3 py-1.5 rounded-full bg-white border border-[#E5E7EB] hover:border-[#141519] text-[#141519] transition cursor-pointer"
+                            >
+                              {qr}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
-              </div>
-            ))}
+              ))}
 
-            {sending && (
-              <div className="flex justify-start">
-                <div className="max-w-[82%] bg-white border border-stone-200/80 rounded-2xl rounded-bl-md px-4 py-3 text-sm shadow-xs">
+              {sending && (
+                <div className="space-y-2">
                   {liveTokens ? (
-                    <div className="whitespace-pre-wrap leading-relaxed">{renderInlineMarkdown(liveTokens)}<span className="inline-block w-1.5 h-3.5 bg-orange-500 animate-pulse ml-0.5 align-middle" /></div>
+                    <div className="text-[15px] text-[#141519] leading-[1.6] whitespace-pre-wrap max-w-[68ch]">
+                      {renderInlineMarkdown(liveTokens)}
+                      <span className="inline-block w-1.5 h-4 bg-[#D9381E] animate-pulse ml-1 align-middle" />
+                    </div>
                   ) : (
-                    <div className="flex items-center gap-2 text-xs text-stone-500">
-                      <span className="w-2 h-2 rounded-full bg-orange-500 animate-pulse" />
-                      Genie is calling Twiggy MCP tools...
+                    <div className="flex items-center gap-2 text-[13px] text-[#646772]">
+                      <span className="w-2 h-2 rounded-full bg-[#D9381E] animate-pulse" />
+                      Checking restaurants and safety rules...
                     </div>
                   )}
                   {liveTools.length > 0 && <ToolTrace calls={liveTools} />}
                 </div>
-              </div>
-            )}
-            <div ref={chatEndRef} />
+              )}
+              <div ref={chatEndRef} />
+            </div>
           </div>
 
-          {/* Chat Composer */}
-          <div className="bg-white border-t border-stone-200/90 px-4 md:px-6 py-3 shrink-0">
+          {/* Floating pill composer */}
+          <div className="px-4 md:px-10 pb-4 pt-2 bg-white shrink-0">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 void sendMessage();
               }}
-              className="flex items-center gap-2"
+              className="max-w-[700px] mx-auto flex items-center gap-1.5 rounded-2xl border border-[#D4D6DC] bg-white px-2 py-1.5 focus-within:border-[#141519] transition"
             >
               <button
                 type="button"
                 onClick={toggleVoiceInput}
-                title={listening ? 'Stop listening' : 'Voice order (Speech-to-Text)'}
-                className={`p-2.5 rounded-xl border transition cursor-pointer ${
-                  listening
-                    ? 'bg-red-500 border-red-500 text-white animate-pulse'
-                    : 'bg-stone-50 border-stone-200 text-stone-600 hover:bg-stone-100'
+                title={listening ? 'Stop voice input' : 'Speak your order'}
+                className={`p-2 rounded-xl transition cursor-pointer ${
+                  listening ? 'bg-[#D9381E] text-white' : 'text-[#646772] hover:bg-[#F4F5F7] hover:text-[#141519]'
                 }`}
               >
                 {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
@@ -562,11 +673,9 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setVoiceOut((v) => !v)}
-                title={voiceOut ? 'Mute Genie voice reply' : 'Enable Genie voice reply'}
-                className={`p-2.5 rounded-xl border transition cursor-pointer ${
-                  voiceOut
-                    ? 'bg-orange-50 border-orange-300 text-orange-700'
-                    : 'bg-stone-50 border-stone-200 text-stone-500 hover:bg-stone-100'
+                title={voiceOut ? 'Mute replies' : 'Read replies aloud'}
+                className={`p-2 rounded-xl transition cursor-pointer ${
+                  voiceOut ? 'bg-[#F4F5F7] text-[#141519]' : 'text-[#9CA0AA] hover:bg-[#F4F5F7] hover:text-[#141519]'
                 }`}
               >
                 {voiceOut ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
@@ -575,171 +684,201 @@ export default function App() {
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 disabled={sending}
-                placeholder='Try "spicy veg under ₹300, no peanuts" or "make it two"...'
-                className="flex-1 rounded-xl border border-stone-200 bg-stone-50/70 px-4 py-2.5 text-sm focus:outline-none focus:bg-white focus:ring-2 focus:ring-orange-500/25 focus:border-orange-500"
+                placeholder="Ask Genie for food, budget, spice level, or edits"
+                className="flex-1 bg-transparent px-2 py-1.5 text-[14px] text-[#141519] placeholder:text-[#9CA0AA] focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={sending || !input.trim()}
-                className="p-2.5 px-4 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-sm font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+                aria-label="Send message"
+                className="w-9 h-9 rounded-xl bg-[#D9381E] hover:bg-[#BF2E17] text-white flex items-center justify-center transition cursor-pointer disabled:bg-[#E5E7EB] disabled:text-[#9CA0AA]"
               >
-                <Send className="w-4 h-4" />
-                <span className="hidden sm:inline">Send</span>
+                <ArrowUp className="w-4 h-4" />
               </button>
             </form>
           </div>
         </section>
 
-        {/* Right: Live Cart + Live Order Tracker + Usual Picks */}
-        <aside className="lg:col-span-4 bg-white overflow-y-auto p-4 md:p-5 space-y-5">
-          {/* Live Cart Panel */}
+        {/* Right: Calm Bag & Live Order Status */}
+        <aside
+          className={`${mobileTab === 'bag' ? 'block' : 'hidden'} lg:block lg:col-span-4 bg-[#FAFAFB] overflow-y-auto p-5 space-y-6`}
+        >
+          {/* Bag section */}
           <div>
             <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
-                <ShoppingBag className="w-4 h-4 text-orange-600" />
-                <h3 className="font-bold text-sm text-stone-900">Live Cart</h3>
-                {cart && cart.item_count > 0 && (
-                  <span className="text-[10px] font-bold bg-orange-100 text-orange-700 px-1.5 py-0.5 rounded-full">
-                    {cart.item_count}
-                  </span>
-                )}
-              </div>
+              <h2 className="font-display font-semibold text-[16px] text-[#141519]">
+                Your bag{cart && cart.item_count > 0 ? ` (${cart.item_count})` : ''}
+              </h2>
               {cart && cart.items.length > 0 && (
                 <button
                   onClick={() => void api.clearCart().then((r) => { setCart(r.cart); setPendingPreview(null); })}
-                  className="text-[11px] text-stone-400 hover:text-red-600 cursor-pointer"
+                  className="text-[12px] text-[#646772] hover:text-[#991B1B] cursor-pointer"
                 >
-                  Clear
+                  Clear bag
                 </button>
               )}
             </div>
 
             {!cart || cart.items.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-stone-200 p-6 text-center">
-                <ShoppingBag className="w-6 h-6 text-stone-300 mx-auto mb-2" />
-                <div className="text-xs font-medium text-stone-500">Your cart is empty</div>
-                <div className="text-[11px] text-stone-400 mt-0.5">Ask Genie or browse the menu to add dishes</div>
+              <div className="rounded-2xl bg-white border border-[#E5E7EB] p-6 text-center">
+                <ShoppingBag className="w-6 h-6 text-[#C7CAD1] mx-auto mb-2" />
+                <div className="text-[14px] font-medium text-[#141519]">Your bag is empty</div>
+                <p className="text-[12px] text-[#646772] mt-1 mb-4">Ask Genie or browse the menu to add dishes.</p>
+                <button
+                  onClick={() => setShowCatalog(true)}
+                  className="px-4 py-2 rounded-lg border border-[#D4D6DC] bg-white hover:border-[#141519] text-[13px] font-semibold text-[#141519] cursor-pointer"
+                >
+                  Browse menu
+                </button>
               </div>
             ) : (
-              <div className="rounded-2xl border border-stone-200 bg-stone-50/60 p-3.5 space-y-3">
-                <div className="flex items-center justify-between border-b border-stone-200/80 pb-2">
+              <div className="rounded-2xl bg-white border border-[#E5E7EB] p-4 space-y-4">
+                <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#F0F1F4]">
                   <div>
-                    <div className="text-xs font-bold text-stone-900">{cart.restaurant_name}</div>
-                    <div className="text-[10px] text-stone-500 inline-flex items-center gap-1">
-                      <Clock className="w-2.5 h-2.5" /> ETA ~{cart.estimated_eta_minutes} min ({cart.distance_km} km)
+                    <div className="text-[14px] font-semibold text-[#141519]">{cart.restaurant_name}</div>
+                    <div className="text-[12px] text-[#646772] inline-flex items-center gap-1 mt-0.5 tabular">
+                      <Clock className="w-3.5 h-3.5" /> {cart.estimated_eta_minutes} min, {cart.distance_km} km
                     </div>
                   </div>
-                  <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${cart.restaurant_is_open ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'}`}>
+                  <span className={`text-[12px] font-medium ${cart.restaurant_is_open ? 'text-[#15803D]' : 'text-[#991B1B]'}`}>
                     {cart.restaurant_is_open ? 'Open' : 'Closed'}
                   </span>
                 </div>
 
-                <div className="space-y-2">
+                <div className="space-y-3">
                   {cart.items.map((item) => (
-                    <div key={item.dish_id} className="flex items-center justify-between gap-2 text-xs">
-                      <div className="min-w-0">
-                        <div className="font-medium text-stone-800 truncate">{item.name}</div>
-                        <div className="text-[10px] text-stone-500">₹{item.unit_price} · spice {item.spice_level}/5</div>
+                    <div key={item.dish_id} className="flex items-center justify-between gap-2">
+                      <div className="min-w-0 flex items-start gap-2">
+                        <div className="mt-1">
+                          <VegMark type={item.veg_type} jain={item.jain_friendly} size={12} />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[13px] font-medium text-[#141519] truncate">{item.name}</div>
+                          <div className="text-[11px] text-[#646772] tabular">₹{item.unit_price} each</div>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button onClick={() => void handleQtyChange(item.dish_id, item.quantity - 1)} className="w-5 h-5 rounded border border-stone-300 bg-white flex items-center justify-center cursor-pointer">
-                          {item.quantity === 1 ? <Trash2 className="w-2.5 h-2.5 text-red-500" /> : <Minus className="w-2.5 h-2.5" />}
-                        </button>
-                        <span className="w-4 text-center font-semibold text-xs tabular-nums">{item.quantity}</span>
-                        <button onClick={() => void handleQtyChange(item.dish_id, item.quantity + 1)} className="w-5 h-5 rounded border border-stone-300 bg-white flex items-center justify-center cursor-pointer">
-                          <Plus className="w-2.5 h-2.5" />
-                        </button>
-                        <span className="w-10 text-right font-semibold tabular-nums">₹{item.line_total}</span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <div className="flex items-center border border-[#E5E7EB] rounded-lg bg-white">
+                          <button
+                            onClick={() => void handleQtyChange(item.dish_id, item.quantity - 1)}
+                            className="w-7 h-7 flex items-center justify-center text-[#646772] hover:text-[#141519] cursor-pointer"
+                          >
+                            {item.quantity === 1 ? <Trash2 className="w-3 h-3" /> : <Minus className="w-3 h-3" />}
+                          </button>
+                          <span className="w-5 text-center text-[12px] font-semibold tabular">{item.quantity}</span>
+                          <button
+                            onClick={() => void handleQtyChange(item.dish_id, item.quantity + 1)}
+                            className="w-7 h-7 flex items-center justify-center text-[#15803D] hover:bg-[#F0FDF4] cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                        </div>
+                        <span className="w-11 text-right text-[13px] font-medium tabular">₹{item.line_total}</span>
                       </div>
                     </div>
                   ))}
                 </div>
 
-                <div className="border-t border-stone-200/80 pt-2 space-y-1 text-[11px] text-stone-600">
-                  <div className="flex justify-between"><span>Subtotal</span><span>₹{cart.subtotal}</span></div>
-                  <div className="flex justify-between"><span>Delivery fee</span><span>{cart.delivery_fee === 0 ? 'FREE' : `₹${cart.delivery_fee}`}</span></div>
+                <div className="receipt-divider pt-3 space-y-1.5 text-[13px] text-[#646772] tabular">
+                  <div className="flex justify-between"><span>Item total</span><span>₹{cart.subtotal}</span></div>
+                  <div className="flex justify-between"><span>Delivery fee</span><span>{cart.delivery_fee === 0 ? 'Free' : `₹${cart.delivery_fee}`}</span></div>
                   <div className="flex justify-between"><span>GST (5%)</span><span>₹{cart.tax}</span></div>
-                  <div className="flex justify-between font-bold text-stone-900 text-xs pt-1"><span>Total</span><span>₹{cart.total}</span></div>
+                  <div className="flex justify-between font-bold text-[#141519] text-[14px] pt-1.5"><span>To pay</span><span>₹{cart.total}</span></div>
                 </div>
 
                 {cart.exceeds_high_value_threshold && (
-                  <div className="rounded-lg bg-amber-50 border border-amber-300 text-amber-800 text-[10px] font-medium px-2.5 py-1.5">
-                    Above ₹2,000 — explicit re-confirmation required before ordering.
+                  <div className="rounded-lg bg-[#FFFBEB] border border-[#FCD34D] text-[#92400E] text-[12px] px-3 py-2">
+                    Over ₹2,000. You will be asked to confirm twice before placing.
                   </div>
                 )}
 
                 {pendingPreview ? (
-                  <button onClick={() => void handleConfirmPreview(pendingPreview)} className="w-full py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-semibold cursor-pointer">
-                    Confirm & Place Order (₹{pendingPreview.total})
+                  <button
+                    onClick={() => void handleConfirmPreview(pendingPreview)}
+                    className="w-full py-2.5 rounded-lg bg-[#D9381E] hover:bg-[#BF2E17] text-white text-[13px] font-semibold cursor-pointer"
+                  >
+                    Place order (₹{pendingPreview.total})
                   </button>
                 ) : (
-                  <button onClick={() => void handlePreviewFromCart()} className="w-full py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold cursor-pointer">
-                    Preview Order & Get Confirmation ID
+                  <button
+                    onClick={() => void handlePreviewFromCart()}
+                    className="w-full py-2.5 rounded-lg bg-[#141519] hover:bg-[#2A2C34] text-white text-[13px] font-semibold cursor-pointer"
+                  >
+                    Review and confirm
                   </button>
                 )}
               </div>
             )}
           </div>
 
-          {/* Live Order Tracker (G3 SSE) */}
+          {/* Live Order Tracker */}
           {activeOrder && (
-            <div className="pt-4 border-t border-stone-100">
+            <div>
               <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center gap-2">
-                  {activeOrder.status === 'CANCELLED' ? (
-                    <XCircle className="w-4 h-4 text-red-500" />
-                  ) : activeOrder.status === 'OUT_FOR_DELIVERY' ? (
-                    <Bike className="w-4 h-4 text-orange-600" />
-                  ) : activeOrder.status === 'DELIVERED' ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  ) : (
-                    <ChefHat className="w-4 h-4 text-orange-600" />
-                  )}
-                  <h3 className="font-bold text-sm text-stone-900">Live Order Tracker</h3>
-                </div>
-                <span className="font-mono text-[10px] text-stone-500">{activeOrder.id}</span>
+                <h2 className="font-display font-semibold text-[16px] text-[#141519]">Order status</h2>
+                <span className="text-[12px] text-[#646772] tabular">{activeOrder.id}</span>
               </div>
 
-              <div className="rounded-2xl border border-stone-200 p-3.5 space-y-3">
-                <div className="flex items-center justify-between">
+              <div className="rounded-2xl bg-white border border-[#E5E7EB] p-4 space-y-4">
+                <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#F0F1F4]">
                   <div>
-                    <div className="text-xs font-bold text-stone-900">{activeOrder.restaurant_name}</div>
-                    <div className="text-[10px] text-stone-500">₹{activeOrder.total} · ETA ~{activeOrder.estimated_eta_minutes}m</div>
+                    <div className="text-[14px] font-semibold text-[#141519]">{activeOrder.restaurant_name}</div>
+                    <div className="text-[12px] text-[#646772] tabular">₹{activeOrder.total}, ETA {activeOrder.estimated_eta_minutes} min</div>
                   </div>
-                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                    activeOrder.status === 'DELIVERED' ? 'bg-emerald-100 text-emerald-800'
-                      : activeOrder.status === 'CANCELLED' ? 'bg-red-100 text-red-800'
-                        : 'bg-orange-100 text-orange-800'
-                  }`}>
-                    {activeOrder.status.replace(/_/g, ' ')}
-                  </span>
+                  {activeOrder.status === 'CANCELLED' ? (
+                    <XCircle className="w-5 h-5 text-[#B91C1C]" />
+                  ) : activeOrder.status === 'DELIVERED' ? (
+                    <CheckCircle2 className="w-5 h-5 text-[#15803D]" />
+                  ) : activeOrder.status === 'OUT_FOR_DELIVERY' ? (
+                    <Bike className="w-5 h-5 text-[#D9381E]" />
+                  ) : (
+                    <ChefHat className="w-5 h-5 text-[#D9381E]" />
+                  )}
                 </div>
 
-                {activeOrder.status !== 'CANCELLED' && (
-                  <div className="flex items-center gap-1">
-                    {STATUS_STEPS.map((st, idx) => (
-                      <div key={st} className="flex-1">
-                        <div className={`h-1.5 rounded-full transition-all ${idx <= activeStepIdx ? 'bg-orange-500' : 'bg-stone-200'}`} />
-                      </div>
-                    ))}
-                  </div>
+                {activeOrder.status === 'CANCELLED' ? (
+                  <div className="text-[13px] text-[#991B1B] font-medium">This order was cancelled.</div>
+                ) : (
+                  <ol className="space-y-2.5">
+                    {STATUS_STEPS.map((st, idx) => {
+                      const done = idx <= activeStepIdx;
+                      const current = idx === activeStepIdx;
+                      const ev = activeOrder.events.find((e) => e.status === st.key);
+                      return (
+                        <li key={st.key} className="flex items-start gap-2.5 text-[13px]">
+                          <span
+                            className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${
+                              done ? (current ? 'bg-[#D9381E]' : 'bg-[#15803D]') : 'bg-[#E5E7EB]'
+                            }`}
+                          />
+                          <div className="flex-1 flex items-center justify-between gap-2">
+                            <span className={done ? 'font-medium text-[#141519]' : 'text-[#9CA0AA]'}>
+                              {st.label}
+                            </span>
+                            {ev && (
+                              <span className="text-[11px] text-[#9CA0AA] tabular">
+                                {new Date(ev.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                              </span>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ol>
                 )}
 
-                <div className="space-y-1.5 max-h-32 overflow-y-auto">
-                  {[...activeOrder.events].reverse().map((ev, i) => (
-                    <div key={i} className="text-[10px] flex items-start justify-between gap-2 text-stone-600">
-                      <span><strong className="text-stone-800">{ev.status.replace(/_/g, ' ')}:</strong> {ev.note}</span>
-                      <span className="text-stone-400 shrink-0 tabular-nums">{new Date(ev.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                    </div>
-                  ))}
-                </div>
-
                 {activeOrder.status !== 'DELIVERED' && activeOrder.status !== 'CANCELLED' && (
-                  <div className="flex gap-2 pt-1">
-                    <button onClick={() => void handleAdvanceOrder(activeOrder.id)} className="flex-1 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-[11px] font-semibold cursor-pointer">
-                      Next Step (SSE)
+                  <div className="flex gap-2 pt-2 border-t border-[#F0F1F4]">
+                    <button
+                      onClick={() => void handleAdvanceOrder(activeOrder.id)}
+                      className="flex-1 py-2 rounded-lg bg-[#F4F5F7] hover:bg-[#E5E7EB] text-[#141519] text-[12px] font-semibold cursor-pointer"
+                    >
+                      Simulate next step
                     </button>
-                    <button onClick={() => void handleCancelOrder(activeOrder.id)} className="px-3 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 text-[11px] font-semibold cursor-pointer">
+                    <button
+                      onClick={() => void handleCancelOrder(activeOrder.id)}
+                      className="px-3.5 py-2 rounded-lg border border-[#E5E7EB] text-[#991B1B] hover:bg-[#FEF2F2] text-[12px] font-semibold cursor-pointer"
+                    >
                       Cancel
                     </button>
                   </div>
@@ -748,27 +887,30 @@ export default function App() {
             </div>
           )}
 
-          {/* G2: Preference Memory / Your Usual */}
+          {/* Preference memory */}
           {usualDishes.length > 0 && (
-            <div className="pt-4 border-t border-stone-100">
+            <div>
               <div className="flex items-center justify-between mb-2">
-                <h3 className="font-bold text-xs uppercase tracking-wider text-stone-500">Your Usuals</h3>
-                <button onClick={() => void sendMessage('order my usual')} className="text-[11px] font-semibold text-orange-600 hover:underline cursor-pointer">
-                  Reorder usual
+                <h3 className="text-[13px] font-semibold text-[#141519]">Order again</h3>
+                <button
+                  onClick={() => void sendMessage('order my usual')}
+                  className="text-[12px] font-medium text-[#D9381E] hover:underline cursor-pointer"
+                >
+                  Add usual
                 </button>
               </div>
-              <div className="space-y-1.5">
+              <div className="rounded-2xl bg-white border border-[#E5E7EB] divide-y divide-[#F0F1F4] overflow-hidden">
                 {usualDishes.slice(0, 3).map((u) => (
                   <button
                     key={u.dish_id}
                     onClick={() => void handleManualAdd(u.dish_id).catch((e) => setBannerError(e.message))}
-                    className="w-full text-left flex items-center justify-between rounded-xl border border-stone-200/80 hover:border-orange-300 px-3 py-2 text-xs transition cursor-pointer"
+                    className="w-full text-left flex items-center justify-between px-3.5 py-2.5 hover:bg-[#FAFAFB] transition cursor-pointer"
                   >
                     <div className="min-w-0">
-                      <div className="font-semibold text-stone-800 truncate">{u.name}</div>
-                      <div className="text-[10px] text-stone-500">{u.restaurant_name} · {u.count}× ordered</div>
+                      <div className="text-[13px] font-medium text-[#141519] truncate">{u.name}</div>
+                      <div className="text-[11px] text-[#646772] truncate">{u.restaurant_name}</div>
                     </div>
-                    <span className="text-xs font-bold text-stone-900 shrink-0">₹{u.unit_price}</span>
+                    <span className="text-[13px] font-semibold text-[#141519] tabular shrink-0">₹{u.unit_price}</span>
                   </button>
                 ))}
               </div>
@@ -776,17 +918,17 @@ export default function App() {
           )}
 
           {pastOrders.length > 1 && (
-            <div className="pt-3 border-t border-stone-100">
-              <h3 className="font-bold text-xs uppercase tracking-wider text-stone-500 mb-2">Recent Orders</h3>
-              <div className="space-y-1.5">
+            <div>
+              <h3 className="text-[13px] font-semibold text-[#141519] mb-2">Recent orders</h3>
+              <div className="space-y-1">
                 {pastOrders.slice(0, 4).map((o) => (
                   <button
                     key={o.id}
                     onClick={() => setActiveOrder(o)}
-                    className="w-full text-left flex items-center justify-between text-[11px] px-2.5 py-1.5 rounded-lg hover:bg-stone-50 cursor-pointer"
+                    className="w-full text-left flex items-center justify-between text-[12px] px-3 py-2 rounded-lg hover:bg-white transition cursor-pointer"
                   >
-                    <span className="font-medium text-stone-700 truncate">{o.restaurant_name}</span>
-                    <span className="text-stone-400 shrink-0">₹{o.total} · {o.status}</span>
+                    <span className="font-medium text-[#141519] truncate">{o.restaurant_name}</span>
+                    <span className="text-[#646772] tabular shrink-0">₹{o.total}</span>
                   </button>
                 ))}
               </div>

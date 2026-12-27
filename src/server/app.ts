@@ -73,6 +73,29 @@ export function createApp(opts: AppOptions = {}) {
   }
 
   const auth = new AuthService(db);
+
+  // Seed a stable demo account on boot so evaluators/reviewers can test immediately
+  // even on ephemeral free-tier deployments (e.g. Render restarts).
+  const DEMO_EMAIL = process.env.DEMO_USER_EMAIL || 'demo@twiggy.app';
+  const DEMO_PASSWORD = process.env.DEMO_USER_PASSWORD || 'twiggy1234';
+  const existingDemo = db.prepare(`SELECT id FROM users WHERE email = ?`).get(DEMO_EMAIL.toLowerCase());
+  if (!existingDemo) {
+    try {
+      auth.createUser({
+        email: DEMO_EMAIL,
+        password: DEMO_PASSWORD,
+        name: 'Priya Sharma',
+        city: 'Bengaluru',
+        address: '12 MG Road, Indiranagar, Bengaluru',
+        diet: 'veg',
+        allergens: ['peanut'],
+        budget: 500,
+      });
+    } catch {
+      // Already created concurrently
+    }
+  }
+
   const commerce = new CommerceService(db, {
     simIntervalMs: opts.simIntervalMs,
     confirmationTtlMs: opts.confirmationTtlMs,
@@ -175,6 +198,19 @@ export function createApp(opts: AppOptions = {}) {
         res.status(401).json({ error: err.message });
         return;
       }
+      handleError(res, err);
+    }
+  });
+
+  // One-click persistent demo account sign-in (shared demo credentials)
+  app.post('/api/auth/demo', (_req, res) => {
+    try {
+      const result = auth.login(DEMO_EMAIL, DEMO_PASSWORD);
+      res.json({
+        ...result,
+        demo_credentials: { email: DEMO_EMAIL, password: DEMO_PASSWORD },
+      });
+    } catch (err) {
       handleError(res, err);
     }
   });

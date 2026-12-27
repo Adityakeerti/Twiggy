@@ -52,6 +52,14 @@ describe('commerce API, auth, isolation, and confirmation invariants', () => {
     expect(ctx.auth.getUserByToken(token)).toBeNull();
   });
 
+  it('seeds a persistent demo account (demo@twiggy.app) on boot', () => {
+    const demo = ctx.auth.login('demo@twiggy.app', 'twiggy1234');
+    expect(demo.user.city).toBe('Bengaluru');
+    expect(demo.user.diet).toBe('veg');
+    expect(demo.user.allergens).toEqual(['peanut']);
+    expect(demo.token).toMatch(/^twg_/);
+  });
+
   it('computes ETA = prep_minutes + distance-based travel time', () => {
     const km = haversineKm(12.9716, 77.5946, 13.04221, 77.61355);
     expect(km).toBeGreaterThan(5);
